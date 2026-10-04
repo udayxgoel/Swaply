@@ -9,8 +9,8 @@ generator client {
 // enough when changing adapters.
 // See https://www.prisma.io/docs/orm/reference/prisma-schema-reference#string for more information
 datasource db {
-  provider = "sqlite"
-  url      = "file:dev.sqlite"
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
 }
 
 model Session {
@@ -31,4 +31,306 @@ model Session {
   emailVerified Boolean?  @default(false)
   refreshToken        String?
   refreshTokenExpires DateTime?
+
+  @@index([shop])
+}
+
+model Shop {
+  id                    String     @id @default(cuid())
+  shopDomain            String     @unique
+  name                  String?
+  email                 String?
+  currencyCode          String?
+  exchangeWindowDays    Int        @default(30)
+  reservationTtlHours   Int        @default(72)
+  inventoryPolicy       InventoryPolicy @default(REQUIRE_AVAILABLE)
+  replacementShipPolicy ReplacementShipPolicy @default(AFTER_RETURN_RECEIVED)
+  returnShippingPolicy  String     @default("Merchant-defined return shipping instructions")
+  brandAccentColor      String?
+  createdAt             DateTime   @default(now())
+  updatedAt             DateTime   @updatedAt
+
+  customers             Customer[]
+  exchanges             Exchange[]
+  settings              ExchangeSetting?
+}
+
+model Customer {
+  id                String     @id @default(cuid())
+  shopId            String
+  shopifyCustomerId String?
+  email             String?
+  firstName         String?
+  lastName          String?
+  createdAt         DateTime   @default(now())
+  updatedAt         DateTime   @updatedAt
+
+  shop              Shop       @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  exchanges         Exchange[]
+
+  @@unique([shopId, shopifyCustomerId])
+  @@index([shopId])
+  @@index([email])
+}
+
+model Exchange {
+  id                       String         @id @default(cuid())
+  shopId                   String
+  customerId               String?
+  shopifyOrderId           String
+  shopifyOrderName         String?
+  shopifyReturnId          String?
+  status                   ExchangeStatus @default(REQUESTED)
+  reason                   ExchangeReason
+  reasonNote               String?
+  requestedAt              DateTime       @default(now())
+  approvedAt               DateTime?
+  completedAt              DateTime?
+  cancelledAt              DateTime?
+  expiresAt                DateTime?
+  createdAt                DateTime       @default(now())
+  updatedAt                DateTime       @updatedAt
+
+  shop                     Shop           @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  customer                 Customer?      @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  items                    ExchangeItem[]
+  inventoryReservations    InventoryReservation[]
+  returnShipment           ReturnShipment?
+  replacementShipment      ReplacementShipment?
+  notifications            Notification[]
+  events                   ExchangeEvent[]
+  accessLinks              CustomerExchangeLink[]
+
+  @@index([shopId, status])
+  @@index([shopId, createdAt])
+  @@index([shopifyOrderId])
+}
+
+model ExchangeItem {
+  id                         String   @id @default(cuid())
+  exchangeId                 String
+  shopifyLineItemId          String
+  originalProductId          String
+  originalVariantId          String
+  originalInventoryItemId    String?
+  originalTitle              String
+  originalVariantTitle       String?
+  originalSku                String?
+  originalImageUrl           String?
+  originalSize               String?
+  requestedVariantId         String
+  requestedInventoryItemId   String?
+  requestedVariantTitle      String?
+  requestedSize              String
+  quantity                   Int      @default(1)
+  priceDifferenceCents       Int      @default(0)
+  currencyCode               String?
+  createdAt                  DateTime @default(now())
+  updatedAt                  DateTime @updatedAt
+
+  exchange                   Exchange @relation(fields: [exchangeId], references: [id], onDelete: Cascade)
+
+  @@index([exchangeId])
+  @@index([requestedVariantId])
+}
+
+model InventoryReservation {
+  id                       String                     @id @default(cuid())
+  exchangeId               String
+  shopId                   String
+  shopifyVariantId         String
+  shopifyInventoryItemId   String?
+  quantity                 Int
+  status                   InventoryReservationStatus @default(HELD)
+  expiresAt                DateTime
+  releasedAt               DateTime?
+  createdAt                DateTime                   @default(now())
+  updatedAt                DateTime                   @updatedAt
+
+  exchange                 Exchange                   @relation(fields: [exchangeId], references: [id], onDelete: Cascade)
+
+  @@index([shopId, shopifyVariantId, status])
+  @@index([expiresAt])
+}
+
+model ReturnShipment {
+  id                   String         @id @default(cuid())
+  exchangeId           String         @unique
+  provider             String
+  providerShipmentId   String?
+  labelUrl             String?
+  trackingNumber       String?
+  trackingUrl          String?
+  status               ShipmentStatus @default(PENDING)
+  createdAt            DateTime       @default(now())
+  updatedAt            DateTime       @updatedAt
+
+  exchange             Exchange       @relation(fields: [exchangeId], references: [id], onDelete: Cascade)
+}
+
+model ReplacementShipment {
+  id                   String         @id @default(cuid())
+  exchangeId           String         @unique
+  shopifyFulfillmentId String?
+  trackingNumber       String?
+  trackingUrl          String?
+  status               ShipmentStatus @default(PENDING)
+  createdAt            DateTime       @default(now())
+  updatedAt            DateTime       @updatedAt
+
+  exchange             Exchange       @relation(fields: [exchangeId], references: [id], onDelete: Cascade)
+}
+
+model Notification {
+  id            String             @id @default(cuid())
+  exchangeId    String
+  channel       NotificationChannel @default(EMAIL)
+  event         NotificationEvent
+  recipient     String
+  status        NotificationStatus  @default(PENDING)
+  providerId    String?
+  errorMessage  String?
+  sentAt        DateTime?
+  createdAt     DateTime           @default(now())
+  updatedAt     DateTime           @updatedAt
+
+  exchange      Exchange           @relation(fields: [exchangeId], references: [id], onDelete: Cascade)
+
+  @@index([exchangeId])
+  @@index([status])
+}
+
+model ExchangeEvent {
+  id              String          @id @default(cuid())
+  exchangeId      String
+  type            ExchangeEventType
+  fromStatus      ExchangeStatus?
+  toStatus        ExchangeStatus?
+  actorType       ActorType
+  actorId         String?
+  message         String?
+  metadata        Json?
+  idempotencyKey  String?
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+
+  exchange        Exchange        @relation(fields: [exchangeId], references: [id], onDelete: Cascade)
+
+  @@unique([exchangeId, idempotencyKey])
+  @@index([exchangeId, createdAt])
+}
+
+model ExchangeSetting {
+  id                    String   @id @default(cuid())
+  shopId                String   @unique
+  eligibleProductQuery  String?
+  eligibleReasons       String[] @default(["TOO_SMALL", "TOO_LARGE", "NEED_ANOTHER_SIZE", "OTHER"])
+  customerMessage       String?
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+
+  shop                  Shop     @relation(fields: [shopId], references: [id], onDelete: Cascade)
+}
+
+model CustomerExchangeLink {
+  id          String   @id @default(cuid())
+  exchangeId  String
+  tokenHash   String   @unique
+  expiresAt   DateTime
+  usedAt      DateTime?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  exchange    Exchange @relation(fields: [exchangeId], references: [id], onDelete: Cascade)
+
+  @@index([exchangeId])
+  @@index([expiresAt])
+}
+
+enum InventoryPolicy {
+  REQUIRE_AVAILABLE
+}
+
+enum ReplacementShipPolicy {
+  AFTER_RETURN_RECEIVED
+}
+
+enum ExchangeStatus {
+  REQUESTED
+  INVENTORY_RESERVED
+  APPROVED
+  RETURN_PENDING
+  RETURN_RECEIVED
+  REPLACEMENT_FULFILLED
+  COMPLETED
+  CANCELLED
+  EXPIRED
+  OUT_OF_STOCK
+  RETURN_REJECTED
+  FAILED
+}
+
+enum ExchangeReason {
+  TOO_SMALL
+  TOO_LARGE
+  NEED_ANOTHER_SIZE
+  OTHER
+}
+
+enum InventoryReservationStatus {
+  HELD
+  COMMITTED
+  RELEASED
+  EXPIRED
+  FAILED
+}
+
+enum ShipmentStatus {
+  PENDING
+  LABEL_CREATED
+  IN_TRANSIT
+  DELIVERED
+  FAILED
+  CANCELLED
+}
+
+enum NotificationChannel {
+  EMAIL
+}
+
+enum NotificationEvent {
+  EXCHANGE_REQUESTED
+  EXCHANGE_APPROVED
+  RETURN_INSTRUCTIONS
+  RETURN_RECEIVED
+  REPLACEMENT_SHIPPED
+  EXCHANGE_COMPLETED
+  EXCHANGE_CANCELLED
+}
+
+enum NotificationStatus {
+  PENDING
+  SENT
+  FAILED
+}
+
+enum ExchangeEventType {
+  CREATED
+  STATUS_CHANGED
+  INVENTORY_CHECKED
+  INVENTORY_RESERVED
+  INVENTORY_RELEASED
+  RETURN_UPDATED
+  REPLACEMENT_UPDATED
+  NOTIFICATION_QUEUED
+  NOTIFICATION_SENT
+  WEBHOOK_RECEIVED
+  NOTE_ADDED
+}
+
+enum ActorType {
+  CUSTOMER
+  MERCHANT
+  SHOPIFY
+  SYSTEM
 }
