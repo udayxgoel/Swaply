@@ -177,8 +177,8 @@ export default function Index() {
   return (
     <s-page heading="">
       <DashboardHeader
-        title={`Overview — ${shop.name || shop.shopDomain}`}
-        subtitle="Monitor size exchanges and track retained store revenue."
+        title="Overview"
+        subtitle="Monitor exchanges and track retained revenue."
         actions={
           <Form method="post">
             <input type="hidden" name="intent" value="create_demo" />
@@ -220,7 +220,6 @@ export default function Index() {
             display: "grid",
             gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))",
             gap: "12px",
-            marginBottom: "24px",
           }}
         >
           <MetricCard
@@ -236,12 +235,12 @@ export default function Index() {
           <MetricCard
             label="Completed"
             value={metrics.completed}
-            subtitle="Fulfilled size exchanges"
+            subtitle="Fulfilled exchanges"
           />
           <MetricCard
             label="Revenue Retained"
             value={formatCurrency(metrics.retainedCents)}
-            subtitle="Net saved store revenue"
+            subtitle="Net saved revenue"
           />
         </div>
       </s-section>
@@ -267,7 +266,7 @@ export default function Index() {
             Recent Exchange Requests
           </h2>
           {recent.length > 0 ? (
-            <s-link href="/app/exchanges">View all exchanges →</s-link>
+            <s-link href="/app/exchanges">View all</s-link>
           ) : null}
         </div>
 

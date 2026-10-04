@@ -69,7 +69,7 @@ export default function Exchanges() {
     <s-page heading="">
       <DashboardHeader
         title="Exchanges"
-        subtitle="Review, approve, and track size exchange requests across your store."
+        subtitle="Review, approve, and track exchange requests across your store."
       />
 
       {/* Filter Tabs */}
@@ -79,7 +79,6 @@ export default function Exchanges() {
             display: "flex",
             gap: "0.5rem",
             flexWrap: "wrap",
-            marginBottom: "1.5rem",
           }}
         >
           {Object.keys(filterStatuses).map((statusFilter) => {

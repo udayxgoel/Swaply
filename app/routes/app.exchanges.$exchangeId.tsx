@@ -86,11 +86,11 @@ export default function ExchangeDetail() {
   return (
     <s-page heading="">
       <DashboardHeader
-        title={`Exchange — ${exchange.shopifyOrderName ?? exchange.id}`}
+        title={`${exchange.shopifyOrderName ?? exchange.id}`}
         subtitle={`Requested on ${new Date(exchange.createdAt).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}`}
         actions={
           <s-link href="/app/exchanges">
-            <s-button variant="tertiary">← Back to exchanges</s-button>
+            <s-button variant="tertiary">Back</s-button>
           </s-link>
         }
       />
@@ -102,7 +102,6 @@ export default function ExchangeDetail() {
             display: "grid",
             gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
             gap: "1rem",
-            marginBottom: "1.5rem",
           }}
         >
           {/* Original Item */}
@@ -137,7 +136,7 @@ export default function ExchangeDetail() {
             }}
           >
             <div style={{ fontSize: "0.75rem", fontWeight: 600, color: "#64748b", textTransform: "uppercase" }}>
-              Requested Size Replacement
+              Replacement Item
             </div>
             <div style={{ fontSize: "1.1rem", fontWeight: 700, color: "#2563eb", marginTop: "0.375rem" }}>
               Size: {item?.requestedSize || "Selected Size"}
@@ -204,11 +203,10 @@ export default function ExchangeDetail() {
             borderRadius: "12px",
             border: "1px solid #e2e8f0",
             padding: "1.25rem",
-            marginBottom: "1.5rem",
           }}
         >
           <h2 style={{ fontSize: "1rem", fontWeight: 700, color: "#0f172a", margin: "0 0 0.875rem 0" }}>
-            Available Merchant Actions
+            Merchant Actions
           </h2>
           {validActions.length === 0 ? (
             <p style={{ fontSize: "0.875rem", color: "#64748b", margin: 0 }}>
@@ -228,8 +226,8 @@ export default function ExchangeDetail() {
                         act.variant === "primary"
                           ? "#2563eb"
                           : act.variant === "critical"
-                          ? "#dc2626"
-                          : "#f1f5f9",
+                            ? "#dc2626"
+                            : "#f1f5f9",
                       color: act.variant === "tertiary" ? "#0f172a" : "#ffffff",
                       border: "none",
                       borderRadius: "8px",
@@ -263,7 +261,7 @@ export default function ExchangeDetail() {
           }}
         >
           <h2 style={{ fontSize: "1rem", fontWeight: 700, color: "#0f172a", margin: "0 0 1rem 0" }}>
-            Audit History & Activity Log
+            Activity Log
           </h2>
           <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
             {exchange.events.map((event, idx) => (
