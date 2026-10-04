@@ -42,6 +42,7 @@ export const loader = async ({ params }: LoaderFunctionArgs) => {
     totalInventory: number;
     price: string;
   }[] = [];
+  let productOptions: { name: string; values: string[] }[] = [];
 
   if (item?.originalProductId) {
     const productData = await getProductVariantsForExchange(
@@ -50,10 +51,11 @@ export const loader = async ({ params }: LoaderFunctionArgs) => {
     );
     if (productData) {
       productVariants = productData.variants;
+      productOptions = productData.options || [];
     }
   }
 
-  return { exchange, item, productVariants };
+  return { exchange, item, productVariants, productOptions };
 };
 
 export const action = async ({ params, request }: ActionFunctionArgs) => {
@@ -69,7 +71,7 @@ export const action = async ({ params, request }: ActionFunctionArgs) => {
   const requestedVariantId = String(formData.get("requestedVariantId") ?? "").trim();
 
   if (!requestedVariantId) {
-    return { ok: false, error: "Please select your desired replacement size." };
+    return { ok: false, error: "Please select your desired replacement option." };
   }
 
   const result = await submitCustomerExchange({
@@ -82,8 +84,20 @@ export const action = async ({ params, request }: ActionFunctionArgs) => {
   return result;
 };
 
+function formatMoney(amount: number, currencyCode = "USD"): string {
+  try {
+    return new Intl.NumberFormat("en-US", {
+      style: "currency",
+      currency: currencyCode || "USD",
+      minimumFractionDigits: 2,
+    }).format(amount);
+  } catch {
+    return `$${amount.toFixed(2)}`;
+  }
+}
+
 export default function CustomerExchange() {
-  const { exchange, item, productVariants } = useLoaderData<typeof loader>();
+  const { exchange, item, productVariants, productOptions } = useLoaderData<typeof loader>();
   const actionData = useActionData<{ ok: boolean; error?: string }>();
 
   const [selectedVariantId, setSelectedVariantId] = useState<string>(
@@ -92,366 +106,279 @@ export default function CustomerExchange() {
   const [selectedReason, setSelectedReason] = useState<string>("NEED_ANOTHER_SIZE");
 
   const selectedVariant = productVariants.find((v) => v.id === selectedVariantId);
+  const originalVariant = productVariants.find((v) => v.id === item?.originalVariantId);
   const isCompleted = exchange.status !== "REQUESTED" || actionData?.ok;
 
+  // Determine dynamic option name (e.g. Size, Color, Option)
+  const primaryOption = productOptions.find(
+    (opt) => opt.name.toLowerCase() !== "title",
+  ) || productOptions[0];
+
+  const rawOptionName = primaryOption ? primaryOption.name : (item?.originalSize ? "Size" : "Option");
+  const optionName = rawOptionName.toLowerCase() === "title" ? "Option" : rawOptionName;
+  const optionNameLower = optionName.toLowerCase();
+
+  // Price calculations
+  const currencyCode = item?.currencyCode || exchange.shop?.currencyCode || "USD";
+  const originalPrice = originalVariant ? parseFloat(originalVariant.price) : 0;
+  const selectedPrice = selectedVariant ? parseFloat(selectedVariant.price) : 0;
+  const priceDiff = selectedVariant && originalVariant ? selectedPrice - originalPrice : 0;
+
+  // Deadline calculation
+  const exchangeWindowDays = exchange.shop.exchangeWindowDays || 30;
+  const windowDeadline = new Date(exchange.createdAt);
+  windowDeadline.setDate(windowDeadline.getDate() + exchangeWindowDays);
+  const formattedDeadline = windowDeadline.toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  });
+
+  const storeName = exchange.shop.name || "Store";
+
   return (
-    <div style={containerStyle}>
-      <header style={headerStyle}>
-        <div style={logoStyle}>{exchange.shop.name || "Swaply Returns"}</div>
-        <div style={badgeStyle}>Fast Size Exchange</div>
+    <div className="portal-container">
+      {/* Merchant / Store Branding Header */}
+      <header className="portal-header">
+        <div className="store-identity">
+          <span className="store-name">{storeName}</span>
+        </div>
+        <h1 className="portal-title">Item Exchange Request</h1>
+        <p className="portal-subtitle">
+          Easily exchange items from order {exchange.shopifyOrderName || `#${exchange.shopifyOrderId}`}.
+        </p>
       </header>
 
-      <main style={cardStyle}>
+      <main className="portal-card">
         {isCompleted ? (
-          <section style={successBoxStyle}>
-            <div style={successIconStyle}>✓</div>
-            <h1 style={{ fontSize: "1.5rem", marginBottom: "0.5rem" }}>
-              Exchange Request Confirmed!
-            </h1>
-            <p style={{ color: "#475569", marginBottom: "1.5rem" }}>
-              Your size reservation for <strong>{item?.originalTitle}</strong> has been secured.
+          <div className="success-container">
+            <div className="success-badge">✓</div>
+            <h2 style={{ fontSize: "20px", fontWeight: 600, color: "#202223", margin: "0 0 8px 0" }}>
+              Exchange Request Confirmed
+            </h2>
+            <p style={{ fontSize: "14px", color: "#6d7175", margin: "0 0 24px 0" }}>
+              Your replacement item ({selectedVariant?.size || item?.requestedSize || "Selected Variant"}) has been secured for order {exchange.shopifyOrderName || `#${exchange.shopifyOrderId}`}.
             </p>
-            <div style={infoGridStyle}>
-              <div style={infoItemStyle}>
-                <span style={infoLabelStyle}>Original Size</span>
-                <span style={infoValueStyle}>{item?.originalSize || "Standard"}</span>
+
+            <div
+              style={{
+                background: "#fafafa",
+                border: "1px solid #e1e3e5",
+                borderRadius: "6px",
+                padding: "16px",
+                textAlign: "left",
+                fontSize: "13px",
+                display: "grid",
+                gap: "10px",
+                marginBottom: "24px",
+              }}
+            >
+              <div style={{ display: "flex", justifyContent: "space-between" }}>
+                <span style={{ color: "#6d7175" }}>Original item:</span>
+                <span style={{ fontWeight: 600, color: "#202223" }}>{item?.originalTitle} ({item?.originalSize || "Standard"})</span>
               </div>
-              <div style={infoItemStyle}>
-                <span style={infoLabelStyle}>New Reserved Size</span>
-                <span style={infoValueStyle}>
-                  {selectedVariant?.size || item?.requestedSize || "Selected Size"}
-                </span>
+              <div style={{ display: "flex", justifyContent: "space-between" }}>
+                <span style={{ color: "#6d7175" }}>Replacement reserved:</span>
+                <span style={{ fontWeight: 600, color: "#202223" }}>{selectedVariant?.size || item?.requestedSize || "Selected Variant"}</span>
               </div>
-              <div style={infoItemStyle}>
-                <span style={infoLabelStyle}>Status</span>
-                <span style={infoValueStyle}>{exchange.status}</span>
+              <div style={{ display: "flex", justifyContent: "space-between" }}>
+                <span style={{ color: "#6d7175" }}>Status:</span>
+                <span style={{ fontWeight: 600, color: "#008060" }}>{exchange.status}</span>
               </div>
             </div>
-            <p style={{ fontSize: "0.875rem", color: "#64748b", marginTop: "1.5rem" }}>
-              {exchange.shop.returnShippingPolicy}
-            </p>
-          </section>
-        ) : (
-          <>
-            <section style={{ marginBottom: "1.5rem" }}>
-              <span style={{ fontSize: "0.875rem", color: "#64748b", fontWeight: 600 }}>
-                ORDER {exchange.shopifyOrderName || `#${exchange.shopifyOrderId}`}
-              </span>
-              <h1 style={{ fontSize: "1.6rem", marginTop: "0.25rem", color: "#0f172a" }}>
-                Select Replacement Size
-              </h1>
-            </section>
 
-            {/* Product Item Preview */}
-            <div style={productCardStyle}>
+            <div style={{ fontSize: "13px", color: "#6d7175", textAlign: "left", background: "#f6f6f7", padding: "12px 16px", borderRadius: "6px" }}>
+              <div style={{ fontWeight: 600, color: "#202223", marginBottom: "4px" }}>Return Instructions:</div>
+              <div>{exchange.shop.returnShippingPolicy}</div>
+            </div>
+          </div>
+        ) : (
+          <Form method="post">
+            <input type="hidden" name="requestedVariantId" value={selectedVariantId} />
+
+            {/* Order Context Bar */}
+            <div className="order-context-bar">
+              <div>
+                Order <span className="order-name">{exchange.shopifyOrderName || `#${exchange.shopifyOrderId}`}</span>
+              </div>
+              <div className="order-meta">
+                Eligible until {formattedDeadline}
+              </div>
+            </div>
+
+            {/* Product Summary Card */}
+            <div className="product-summary-card">
               {item?.originalImageUrl ? (
                 <img
                   src={item.originalImageUrl}
                   alt={item.originalTitle}
-                  style={productImgStyle}
+                  className="product-img"
                 />
-              ) : null}
-              <div>
-                <h3 style={{ margin: "0 0 0.25rem 0", fontSize: "1.1rem" }}>
-                  {item?.originalTitle}
-                </h3>
-                <p style={{ margin: 0, color: "#64748b", fontSize: "0.9rem" }}>
-                  Current Size: <strong>{item?.originalSize || item?.originalVariantTitle}</strong>
+              ) : (
+                <div className="product-img-fallback">🛍️</div>
+              )}
+              <div className="product-info">
+                <h3>{item?.originalTitle}</h3>
+                <p>
+                  Current {optionNameLower}: <strong>{item?.originalSize || item?.originalVariantTitle || "Standard"}</strong> &bull; Qty: {item?.quantity || 1}
                 </p>
               </div>
             </div>
 
             {actionData?.ok === false && actionData.error && (
-              <div style={errorAlertStyle}>⚠️ {actionData.error}</div>
+              <div
+                style={{
+                  background: "#fdeded",
+                  border: "1px solid #f9b8b8",
+                  color: "#d72c0d",
+                  borderRadius: "6px",
+                  padding: "12px 14px",
+                  fontSize: "13px",
+                  marginBottom: "20px",
+                }}
+              >
+                ⚠️ {actionData.error}
+              </div>
             )}
 
-            <Form method="post">
-              <input type="hidden" name="requestedVariantId" value={selectedVariantId} />
-
-              {/* Step 1: Exchange Reason */}
-              <section style={{ marginBottom: "1.5rem" }}>
-                <h2 style={sectionTitleStyle}>1. Why are you exchanging?</h2>
-                <div style={radioGroupStyle}>
-                  {[
-                    { id: "TOO_SMALL", label: "Too small" },
-                    { id: "TOO_LARGE", label: "Too large" },
-                    { id: "NEED_ANOTHER_SIZE", label: "Need another size" },
-                    { id: "OTHER", label: "Other reason" },
-                  ].map((r) => (
+            {/* Step 1: Reason */}
+            <div className="step-section">
+              <div className="step-label">01. Reason for Exchange</div>
+              <h2 className="step-heading">Why are you exchanging this item?</h2>
+              <div className="reasons-grid">
+                {[
+                  { id: "TOO_SMALL", label: `Too small (${optionNameLower})` },
+                  { id: "TOO_LARGE", label: `Too large (${optionNameLower})` },
+                  { id: "NEED_ANOTHER_SIZE", label: `Need another ${optionNameLower}` },
+                  { id: "OTHER", label: "Other reason" },
+                ].map((r) => {
+                  const isSelected = selectedReason === r.id;
+                  return (
                     <label
                       key={r.id}
-                      style={{
-                        ...radioLabelStyle,
-                        borderColor: selectedReason === r.id ? "#2563eb" : "#e2e8f0",
-                        backgroundColor: selectedReason === r.id ? "#eff6ff" : "#ffffff",
-                      }}
+                      className={`reason-option ${isSelected ? "selected" : ""}`}
                     >
                       <input
                         type="radio"
                         name="reason"
                         value={r.id}
-                        checked={selectedReason === r.id}
+                        checked={isSelected}
                         onChange={() => setSelectedReason(r.id)}
-                        style={{ marginRight: "0.5rem" }}
+                        style={{ accentColor: "#202223" }}
                       />
-                      {r.label}
+                      <span>{r.label}</span>
                     </label>
-                  ))}
-                </div>
-              </section>
+                  );
+                })}
+              </div>
+            </div>
 
-              {/* Step 2: Choose New Size */}
-              <section style={{ marginBottom: "2rem" }}>
-                <h2 style={sectionTitleStyle}>2. Choose your new size</h2>
-                {productVariants.length === 0 ? (
-                  <p style={{ color: "#64748b" }}>Loading available size options...</p>
-                ) : (
-                  <div style={sizeGridStyle}>
-                    {productVariants.map((variant) => {
-                      const isAvailable = variant.availableForSale && variant.totalInventory > 0;
-                      const isSelected = selectedVariantId === variant.id;
+            {/* Step 2: Choose Replacement */}
+            <div className="step-section">
+              <div className="step-label">02. Choose Replacement</div>
+              <h2 className="step-heading">Select your new {optionNameLower}</h2>
+              {productVariants.length === 0 ? (
+                <p style={{ fontSize: "13px", color: "#6d7175" }}>Loading available options...</p>
+              ) : (
+                <div className="variant-grid">
+                  {productVariants.map((variant) => {
+                    const isAvailable = variant.availableForSale && variant.totalInventory > 0;
+                    const isSelected = selectedVariantId === variant.id;
 
-                      return (
-                        <button
-                          key={variant.id}
-                          type="button"
-                          disabled={!isAvailable}
-                          onClick={() => setSelectedVariantId(variant.id)}
-                          style={{
-                            ...sizeBtnStyle,
-                            opacity: isAvailable ? 1 : 0.4,
-                            cursor: isAvailable ? "pointer" : "not-allowed",
-                            borderColor: isSelected ? "#2563eb" : "#cbd5e1",
-                            backgroundColor: isSelected ? "#2563eb" : "#ffffff",
-                            color: isSelected ? "#ffffff" : "#1e293b",
-                          }}
+                    return (
+                      <button
+                        key={variant.id}
+                        type="button"
+                        disabled={!isAvailable}
+                        onClick={() => setSelectedVariantId(variant.id)}
+                        className={`variant-btn ${isSelected ? "selected" : ""} ${!isAvailable ? "disabled" : ""}`}
+                      >
+                        <span className="variant-title">
+                          {variant.size || variant.title}
+                        </span>
+                        <span
+                          className={`variant-status ${isAvailable ? "available" : "out-of-stock"}`}
                         >
-                          <span style={{ fontWeight: 700 }}>
-                            {variant.size || variant.title}
-                          </span>
-                          <span
-                            style={{
-                              fontSize: "0.75rem",
-                              marginTop: "2px",
-                              color: isSelected ? "#e0e7ff" : isAvailable ? "#16a34a" : "#dc2626",
-                            }}
-                          >
-                            {isAvailable ? "Available" : "Out of stock"}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-              </section>
+                          {isAvailable ? "Available" : "Out of stock"}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
 
-              {/* Summary & Confirmation */}
-              {selectedVariant ? (
-                <section style={summaryBoxStyle}>
-                  <div style={{ fontSize: "0.9rem", color: "#334155", marginBottom: "0.75rem" }}>
-                    <strong>Exchange Summary:</strong> {item?.originalTitle} (
-                    {item?.originalSize || "Current"}) → <strong>{selectedVariant.size}</strong>
-                  </div>
-                  <button
-                    type="submit"
-                    disabled={!selectedVariantId}
-                    style={{
-                      ...primaryBtnStyle,
-                      opacity: selectedVariantId ? 1 : 0.6,
-                    }}
-                  >
-                    Confirm & Reserve Size
-                  </button>
-                </section>
-              ) : null}
-            </Form>
-          </>
+            {/* Step 3: Review & Summary */}
+            {selectedVariant ? (
+              <div className="checkout-summary">
+                <div className="step-label">03. Review Exchange</div>
+
+                <div className="summary-row">
+                  <span>Returning item:</span>
+                  <span style={{ color: "#202223", fontWeight: 500 }}>
+                    {item?.originalTitle} ({item?.originalSize || "Standard"})
+                  </span>
+                </div>
+
+                <div className="summary-row">
+                  <span>Replacing with:</span>
+                  <span style={{ color: "#202223", fontWeight: 500 }}>
+                    {item?.originalTitle} ({selectedVariant.size || selectedVariant.title})
+                  </span>
+                </div>
+
+                <div className="summary-row total">
+                  <span>Price difference:</span>
+                  <span>
+                    {priceDiff > 0.001
+                      ? `+${formatMoney(priceDiff, currencyCode)}`
+                      : priceDiff < -0.001
+                        ? `-${formatMoney(Math.abs(priceDiff), currencyCode)}`
+                        : `${formatMoney(0, currencyCode)}`}
+                  </span>
+                </div>
+
+                {priceDiff > 0.001 ? (
+                  <p style={{ fontSize: "12px", color: "#6d7175", margin: "-12px 0 16px 0" }}>
+                    * Additional payment required upon confirmation.
+                  </p>
+                ) : priceDiff < -0.001 ? (
+                  <p style={{ fontSize: "12px", color: "#6d7175", margin: "-12px 0 16px 0" }}>
+                    * Refund difference will be returned to your original payment method.
+                  </p>
+                ) : (
+                  <p style={{ fontSize: "12px", color: "#6d7175", margin: "-12px 0 16px 0" }}>
+                    No additional payment required for this exchange.
+                  </p>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={!selectedVariantId}
+                  className="primary-btn"
+                >
+                  Confirm Exchange Request
+                </button>
+
+                <p className="reassurance-note">
+                  Your exchange request will be sent to {storeName} for processing.
+                </p>
+              </div>
+            ) : null}
+          </Form>
         )}
       </main>
+
+      {/* Support & Minimal Footer */}
+      <footer className="portal-footer">
+        <p style={{ margin: "0 0 6px 0" }}>
+          Need help with your exchange? Contact {storeName}.
+        </p>
+        <p style={{ margin: 0, fontSize: "11px", color: "#8c9196" }}>
+          Powered by Swaply
+        </p>
+      </footer>
     </div>
   );
 }
 
-// Inline Styles for Customer Portal
-const containerStyle: React.CSSProperties = {
-  minHeight: "100vh",
-  backgroundColor: "#f8fafc",
-  fontFamily:
-    "'Poppins', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif",
-  padding: "1.5rem 1rem",
-  display: "flex",
-  flexDirection: "column",
-  alignItems: "center",
-};
-
-const headerStyle: React.CSSProperties = {
-  width: "100%",
-  maxWidth: "560px",
-  display: "flex",
-  justifyContent: "space-between",
-  alignItems: "center",
-  marginBottom: "1.25rem",
-};
-
-const logoStyle: React.CSSProperties = {
-  fontWeight: 800,
-  fontSize: "1.25rem",
-  color: "#0f172a",
-};
-
-const badgeStyle: React.CSSProperties = {
-  backgroundColor: "#dbeafe",
-  color: "#1e40af",
-  fontSize: "0.75rem",
-  fontWeight: 700,
-  padding: "0.25rem 0.6rem",
-  borderRadius: "9999px",
-};
-
-const cardStyle: React.CSSProperties = {
-  width: "100%",
-  maxWidth: "560px",
-  backgroundColor: "#ffffff",
-  borderRadius: "16px",
-  boxShadow: "0 10px 25px -5px rgba(0, 0, 0, 0.05), 0 8px 10px -6px rgba(0, 0, 0, 0.01)",
-  border: "1px solid #e2e8f0",
-  padding: "2rem",
-};
-
-const productCardStyle: React.CSSProperties = {
-  display: "flex",
-  alignItems: "center",
-  gap: "1rem",
-  backgroundColor: "#f1f5f9",
-  padding: "1rem",
-  borderRadius: "12px",
-  marginBottom: "1.5rem",
-};
-
-const productImgStyle: React.CSSProperties = {
-  width: "60px",
-  height: "60px",
-  objectFit: "cover",
-  borderRadius: "8px",
-};
-
-const sectionTitleStyle: React.CSSProperties = {
-  fontSize: "1rem",
-  fontWeight: 700,
-  color: "#1e293b",
-  marginBottom: "0.75rem",
-};
-
-const radioGroupStyle: React.CSSProperties = {
-  display: "grid",
-  gridTemplateColumns: "1fr 1fr",
-  gap: "0.75rem",
-};
-
-const radioLabelStyle: React.CSSProperties = {
-  display: "flex",
-  alignItems: "center",
-  padding: "0.75rem",
-  borderRadius: "10px",
-  border: "1.5px solid #e2e8f0",
-  fontSize: "0.875rem",
-  fontWeight: 600,
-  cursor: "pointer",
-  transition: "all 0.15s ease",
-};
-
-const sizeGridStyle: React.CSSProperties = {
-  display: "grid",
-  gridTemplateColumns: "repeat(auto-fill, minmax(100px, 1fr))",
-  gap: "0.75rem",
-};
-
-const sizeBtnStyle: React.CSSProperties = {
-  display: "flex",
-  flexDirection: "column",
-  alignItems: "center",
-  justifyContent: "center",
-  padding: "0.75rem 0.5rem",
-  borderRadius: "12px",
-  border: "2px solid #cbd5e1",
-  fontSize: "0.9rem",
-  transition: "all 0.15s ease",
-};
-
-const summaryBoxStyle: React.CSSProperties = {
-  backgroundColor: "#f8fafc",
-  border: "1px solid #e2e8f0",
-  borderRadius: "12px",
-  padding: "1.25rem",
-  marginTop: "1.5rem",
-};
-
-const primaryBtnStyle: React.CSSProperties = {
-  width: "100%",
-  backgroundColor: "#2563eb",
-  color: "#ffffff",
-  border: "none",
-  borderRadius: "10px",
-  padding: "0.875rem",
-  fontSize: "1rem",
-  fontWeight: 700,
-  cursor: "pointer",
-  boxShadow: "0 4px 12px rgba(37, 99, 235, 0.25)",
-};
-
-const errorAlertStyle: React.CSSProperties = {
-  backgroundColor: "#fef2f2",
-  color: "#991b1b",
-  border: "1px solid #fecaca",
-  borderRadius: "10px",
-  padding: "0.75rem 1rem",
-  fontSize: "0.875rem",
-  marginBottom: "1.25rem",
-};
-
-const successBoxStyle: React.CSSProperties = {
-  textAlign: "center",
-  padding: "1rem 0",
-};
-
-const successIconStyle: React.CSSProperties = {
-  width: "56px",
-  height: "56px",
-  backgroundColor: "#dcfce7",
-  color: "#166534",
-  fontSize: "1.75rem",
-  fontWeight: 800,
-  borderRadius: "50%",
-  display: "flex",
-  alignItems: "center",
-  justifyContent: "center",
-  margin: "0 auto 1rem auto",
-};
-
-const infoGridStyle: React.CSSProperties = {
-  display: "grid",
-  gridTemplateColumns: "1fr 1fr 1fr",
-  gap: "0.5rem",
-  backgroundColor: "#f8fafc",
-  padding: "1rem",
-  borderRadius: "10px",
-  textAlign: "left",
-};
-
-const infoItemStyle: React.CSSProperties = {
-  display: "flex",
-  flexDirection: "column",
-};
-
-const infoLabelStyle: React.CSSProperties = {
-  fontSize: "0.75rem",
-  color: "#64748b",
-  fontWeight: 600,
-};
-
-const infoValueStyle: React.CSSProperties = {
-  fontSize: "0.875rem",
-  color: "#0f172a",
-  fontWeight: 700,
-  marginTop: "0.15rem",
-};

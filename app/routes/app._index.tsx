@@ -149,8 +149,9 @@ export const action = async ({ request }: ActionFunctionArgs) => {
 };
 
 export default function Index() {
-  const { shop, metrics, recent } = useLoaderData<typeof loader>();
+  const { metrics, recent } = useLoaderData<typeof loader>();
   const actionData = useActionData<{ demoCreated?: boolean; rawToken?: string }>();
+
 
   const formattedRecent = recent.map((ex) => {
     const item = ex.items[0];
