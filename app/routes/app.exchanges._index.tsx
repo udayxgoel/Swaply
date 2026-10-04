@@ -5,6 +5,9 @@ import { boundary } from "@shopify/shopify-app-react-router/server";
 import db from "../db.server";
 import { ensureShop } from "../models/shop.server";
 import { authenticate } from "../shopify.server";
+import { DashboardHeader } from "../components/dashboard/Header";
+import { ExchangeTable } from "../components/dashboard/ExchangeTable";
+import { EmptyState } from "../components/dashboard/EmptyState";
 
 const filterStatuses = {
   all: undefined,
@@ -40,69 +43,70 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
 export default function Exchanges() {
   const { exchanges, filter } = useLoaderData<typeof loader>();
 
+  const formattedExchanges = exchanges.map((ex) => {
+    const item = ex.items[0];
+    const customerName =
+      [ex.customer?.firstName, ex.customer?.lastName]
+        .filter(Boolean)
+        .join(" ") ||
+      ex.customer?.email ||
+      "Customer";
+
+    return {
+      id: ex.id,
+      orderName: ex.shopifyOrderName ?? ex.shopifyOrderId,
+      customerName,
+      customerEmail: ex.customer?.email,
+      itemTitle: item?.originalTitle ?? "Fashion Item",
+      originalSize: item?.originalSize ?? item?.originalVariantTitle ?? "Original",
+      requestedSize: item?.requestedSize ?? "New Size",
+      status: ex.status,
+      createdAt: ex.createdAt,
+    };
+  });
+
   return (
-    <s-page heading="Exchanges">
+    <s-page heading="">
+      <DashboardHeader
+        title="Exchanges"
+        subtitle="Review, approve, and track size exchange requests across your store."
+      />
+
+      {/* Filter Tabs */}
       <s-section>
-        <s-stack direction="inline" gap="small">
-          {Object.keys(filterStatuses).map((statusFilter) => (
-            <s-link
-              key={statusFilter}
-              href={`/app/exchanges?status=${statusFilter}`}
-            >
-              <s-button
-                variant={filter === statusFilter ? "primary" : "tertiary"}
+        <div
+          style={{
+            display: "flex",
+            gap: "0.5rem",
+            flexWrap: "wrap",
+            marginBottom: "1.5rem",
+          }}
+        >
+          {Object.keys(filterStatuses).map((statusFilter) => {
+            const isActive = filter === statusFilter;
+            return (
+              <s-link
+                key={statusFilter}
+                href={`/app/exchanges?status=${statusFilter}`}
               >
-                {formatFilter(statusFilter)}
-              </s-button>
-            </s-link>
-          ))}
-        </s-stack>
+                <s-button variant={isActive ? "primary" : "tertiary"}>
+                  {formatFilter(statusFilter)}
+                </s-button>
+              </s-link>
+            );
+          })}
+        </div>
       </s-section>
 
-      <s-section heading="Requests">
+      {/* Exchange List Table or Empty State */}
+      <s-section>
         {exchanges.length === 0 ? (
-          <s-paragraph>No exchanges match this filter.</s-paragraph>
+          <EmptyState
+            title={`No ${filter !== "all" ? filter : ""} exchanges found`}
+            description="There are currently no size exchange requests matching this status filter."
+          />
         ) : (
-          <s-stack direction="block" gap="small">
-            {exchanges.map((exchange) => {
-              const item = exchange.items[0];
-              const customerName =
-                [exchange.customer?.firstName, exchange.customer?.lastName]
-                  .filter(Boolean)
-                  .join(" ") ||
-                exchange.customer?.email ||
-                "Customer";
-
-              return (
-                <s-box
-                  key={exchange.id}
-                  padding="base"
-                  borderWidth="base"
-                  borderRadius="base"
-                >
-                  <s-grid
-                    gridTemplateColumns="1fr 1fr 1fr 1fr auto"
-                    gap="base"
-                    alignItems="center"
-                  >
-                    <s-stack direction="block" gap="small">
-                      <s-text>{exchange.shopifyOrderName ?? exchange.id}</s-text>
-                      <s-text color="subdued">{customerName}</s-text>
-                    </s-stack>
-                    <s-text>{item?.originalTitle ?? "Item"}</s-text>
-                    <s-text>
-                      {item?.originalSize ?? item?.originalVariantTitle ?? "-"} to{" "}
-                      {item?.requestedSize ?? "-"}
-                    </s-text>
-                    <s-badge>{exchange.status}</s-badge>
-                    <s-link href={`/app/exchanges/${exchange.id}`}>
-                      <s-button>View</s-button>
-                    </s-link>
-                  </s-grid>
-                </s-box>
-              );
-            })}
-          </s-stack>
+          <ExchangeTable exchanges={formattedExchanges} />
         )}
       </s-section>
     </s-page>

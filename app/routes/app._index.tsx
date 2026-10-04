@@ -1,12 +1,16 @@
 import type { ActionFunctionArgs, HeadersFunction, LoaderFunctionArgs } from "react-router";
 import crypto from "node:crypto";
-import { Form, Link, useActionData, useLoaderData, useNavigate } from "react-router";
+import { Form, useActionData, useLoaderData, useRouteError } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 
 import db from "../db.server";
 import { ensureShop } from "../models/shop.server";
 import { authenticate } from "../shopify.server";
 import { hashPublicToken } from "../services/security/token.server";
+import { DashboardHeader } from "../components/dashboard/Header";
+import { MetricCard } from "../components/dashboard/MetricCard";
+import { ExchangeTable } from "../components/dashboard/ExchangeTable";
+import { EmptyState } from "../components/dashboard/EmptyState";
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { session } = await authenticate.admin(request);
@@ -33,10 +37,11 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     where: { shopId: shop.id },
     orderBy: { createdAt: "desc" },
     take: 5,
-    include: { customer: true, items: true, accessLinks: { take: 1, orderBy: { createdAt: "desc" } } },
+    include: { customer: true, items: true },
   });
 
   return {
+    shop,
     metrics: {
       total,
       pending,
@@ -55,7 +60,6 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   const intent = formData.get("intent");
 
   if (intent === "create_demo") {
-    // Query merchant's real store product to make demo accurate
     const response = await admin.graphql(`
       #graphql
       query SwaplyDemoProduct {
@@ -145,106 +149,146 @@ export const action = async ({ request }: ActionFunctionArgs) => {
 };
 
 export default function Index() {
-  const { metrics, recent } = useLoaderData<typeof loader>();
+  const { shop, metrics, recent } = useLoaderData<typeof loader>();
   const actionData = useActionData<{ demoCreated?: boolean; rawToken?: string }>();
-  const navigate = useNavigate();
+
+  const formattedRecent = recent.map((ex) => {
+    const item = ex.items[0];
+    const customerName =
+      [ex.customer?.firstName, ex.customer?.lastName]
+        .filter(Boolean)
+        .join(" ") ||
+      ex.customer?.email ||
+      "Customer";
+
+    return {
+      id: ex.id,
+      orderName: ex.shopifyOrderName ?? ex.shopifyOrderId,
+      customerName,
+      customerEmail: ex.customer?.email,
+      itemTitle: item?.originalTitle ?? "Fashion Item",
+      originalSize: item?.originalSize ?? item?.originalVariantTitle ?? "Original",
+      requestedSize: item?.requestedSize ?? "New Size",
+      status: ex.status,
+      createdAt: ex.createdAt,
+    };
+  });
 
   return (
-    <s-page heading="Swaply Overview">
-      <Form method="post" slot="primary-action">
-        <input type="hidden" name="intent" value="create_demo" />
-        <s-button type="submit">Create Test Exchange Link</s-button>
-      </Form>
+    <s-page heading="">
+      <DashboardHeader
+        title={`Overview — ${shop.name || shop.shopDomain}`}
+        subtitle="Monitor size exchanges and track retained store revenue."
+        actions={
+          <Form method="post">
+            <input type="hidden" name="intent" value="create_demo" />
+            <s-button type="submit" variant="primary">
+              Create Test Exchange Link
+            </s-button>
+          </Form>
+        }
+      />
 
       {actionData?.demoCreated && actionData.rawToken && (
-        <s-section heading="🎉 Test Exchange Created!">
-          <s-box padding="base" borderWidth="base" borderRadius="base">
-            <s-stack direction="block" gap="small">
-              <s-text>
-                Click the link below to test the customer size exchange experience:
-              </s-text>
-              <s-link href={`/exchange/${actionData.rawToken}`} target="_blank">
-                Open Customer Exchange Portal (/exchange/{actionData.rawToken})
-              </s-link>
-            </s-stack>
-          </s-box>
+        <s-section>
+          <div
+            style={{
+              backgroundColor: "#f4f6f8",
+              border: "1px solid #e1e3e5",
+              borderRadius: "6px",
+              padding: "16px",
+              marginBottom: "20px",
+            }}
+          >
+            <div style={{ fontWeight: 600, color: "#202223", fontSize: "14px" }}>
+              Test Exchange Created
+            </div>
+            <p style={{ color: "#6d7175", margin: "4px 0 12px 0", fontSize: "13px" }}>
+              Test the customer size exchange portal:
+            </p>
+            <s-link href={`/exchange/${actionData.rawToken}`} target="_blank">
+              Open Customer Exchange Portal (/exchange/{actionData.rawToken})
+            </s-link>
+          </div>
         </s-section>
       )}
 
-      <s-section heading="Overview">
-        <s-grid
-          gridTemplateColumns="repeat(auto-fit, minmax(160px, 1fr))"
-          gap="base"
+      {/* Summary KPI Grid */}
+      <s-section>
+        <div
+          style={{
+            display: "grid",
+            gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))",
+            gap: "12px",
+            marginBottom: "24px",
+          }}
         >
-          <Metric label="Exchange requests" value={metrics.total} />
-          <Metric label="Needs attention" value={metrics.pending} />
-          <Metric label="Completed" value={metrics.completed} />
-          <Metric
-            label="Revenue retained"
-            value={formatCurrency(metrics.retainedCents)}
+          <MetricCard
+            label="Total Requests"
+            value={metrics.total}
+            subtitle="Lifetime exchange requests"
           />
-        </s-grid>
+          <MetricCard
+            label="Needs Attention"
+            value={metrics.pending}
+            subtitle="Requires merchant review"
+          />
+          <MetricCard
+            label="Completed"
+            value={metrics.completed}
+            subtitle="Fulfilled size exchanges"
+          />
+          <MetricCard
+            label="Revenue Retained"
+            value={formatCurrency(metrics.retainedCents)}
+            subtitle="Net saved store revenue"
+          />
+        </div>
       </s-section>
 
-      <s-section heading="Recent exchanges">
-        {recent.length === 0 ? (
-          <s-paragraph>
-            No exchange requests yet. Click "Create Test Exchange Link" above to generate your first test request!
-          </s-paragraph>
-        ) : (
-          <s-stack direction="block" gap="small">
-            {recent.map((exchange) => {
-              const item = exchange.items[0];
+      {/* Recent Exchanges Section */}
+      <s-section>
+        <div
+          style={{
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            marginBottom: "12px",
+          }}
+        >
+          <h2
+            style={{
+              fontSize: "16px",
+              fontWeight: 600,
+              color: "#202223",
+              margin: 0,
+            }}
+          >
+            Recent Exchange Requests
+          </h2>
+          {recent.length > 0 ? (
+            <s-link href="/app/exchanges">View all exchanges →</s-link>
+          ) : null}
+        </div>
 
-              return (
-                <s-box
-                  key={exchange.id}
-                  padding="base"
-                  borderWidth="base"
-                  borderRadius="base"
-                >
-                  <s-stack
-                    direction="inline"
-                    justifyContent="space-between"
-                    gap="base"
-                  >
-                    <s-stack direction="block" gap="small">
-                      <s-text>
-                        {exchange.shopifyOrderName ?? exchange.shopifyOrderId}
-                      </s-text>
-                      <s-text color="subdued">
-                        {item?.originalTitle ?? "Exchange item"}:{" "}
-                        {item?.originalSize ??
-                          item?.originalVariantTitle ??
-                          "Original"}{" "}
-                        to {item?.requestedSize}
-                      </s-text>
-                    </s-stack>
-                    <s-stack direction="inline" gap="base" alignItems="center">
-                      <s-badge>{exchange.status}</s-badge>
-                      <s-link href={`/app/exchanges/${exchange.id}`}>
-                        <s-button variant="tertiary">Open</s-button>
-                      </s-link>
-                    </s-stack>
-                  </s-stack>
-                </s-box>
-              );
-            })}
-          </s-stack>
+        {recent.length === 0 ? (
+          <EmptyState
+            title="No exchange requests yet"
+            description="When customers request a size exchange, their order details and requested size will appear here automatically."
+            action={
+              <Form method="post">
+                <input type="hidden" name="intent" value="create_demo" />
+                <s-button type="submit" variant="primary">
+                  Create Test Exchange Link
+                </s-button>
+              </Form>
+            }
+          />
+        ) : (
+          <ExchangeTable exchanges={formattedRecent} />
         )}
       </s-section>
     </s-page>
-  );
-}
-
-function Metric({ label, value }: { label: string; value: string | number }) {
-  return (
-    <s-box padding="base" borderWidth="base" borderRadius="base">
-      <s-stack direction="block" gap="small">
-        <s-text color="subdued">{label}</s-text>
-        <s-heading>{value}</s-heading>
-      </s-stack>
-    </s-box>
   );
 }
 
@@ -253,6 +297,10 @@ function formatCurrency(cents: number) {
     style: "currency",
     currency: "USD",
   }).format(cents / 100);
+}
+
+export function ErrorBoundary() {
+  return boundary.error(useRouteError());
 }
 
 export const headers: HeadersFunction = (headersArgs) => {
